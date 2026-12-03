@@ -1,0 +1,24 @@
+# --- Geheimnisse ---
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# --- Persönliche Daten / erzeugte Dateien ---
+# Kostenhistorie und Dashboard zeigen deine Nutzung -> nicht ins Repo
+*.db
+*.db-journal
+*.sqlite
+costs.html
+
+# --- Python / System ---
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.log
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
