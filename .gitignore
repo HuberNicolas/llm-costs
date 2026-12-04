@@ -1,12 +1,12 @@
-# --- Geheimnisse ---
+# --- Secrets ---
 .env
 .env.*
 !.env.example
 *.pem
 *.key
 
-# --- Persönliche Daten / erzeugte Dateien ---
-# Kostenhistorie und Dashboard zeigen deine Nutzung -> nicht ins Repo
+# --- Personal data / generated files ---
+# Cost history and dashboard show your usage -> not in the repository
 *.db
 *.db-journal
 *.sqlite

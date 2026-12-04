@@ -8,6 +8,7 @@
 ![OpenRouter](https://img.shields.io/badge/OpenRouter-API-6467F2)
 ![SQLite](https://img.shields.io/badge/SQLite-history-003B57?logo=sqlite&logoColor=white)
 ![Dependencies](https://img.shields.io/badge/Dependencies-none-brightgreen)
+![License](https://img.shields.io/badge/License-MIT-yellow)
 
 [Quick start](#quick-start) · [Usage](#usage) · [Automation](#automation) · [Security](#security)
 
@@ -28,8 +29,7 @@ OpenRouter itself. They are the real bill, not an estimate like `hermes insights
 - 📦 **No dependencies**: only the Python standard library
 
 > [!NOTE]
-> Written in December 2026 to keep track of the costs of my agents. The terminal output and the dashboard are in
-> German.
+> Written in December 2026 to keep track of the costs of my agents.
 
 ## Quick start
 
@@ -89,7 +89,7 @@ python3 llm_costs.py {sync,show,html,all} [--days DAYS] [--db DB] [-o OUT] [--en
 
 - OpenRouter gives daily data only for the **last 30 completed days**. If you sync regularly, the database builds up
   a history over months.
-- Costs that belong to no current key, for example because the key was deleted, show as "(ohne Zuordnung)".
+- Costs that belong to no current key, for example because the key was deleted, show as "(unassigned)".
 - The values for today, this week and this month per key include the current day. The daily chart ends yesterday.
 
 ## Automation
@@ -111,7 +111,7 @@ Traefik or Coolify), because it shows your usage.
 
 ## License
 
-Not chosen yet.
+The code is licensed under the [MIT License](LICENSE).
 
 ## Author
 

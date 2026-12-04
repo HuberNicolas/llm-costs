@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
-"""LLM-Kosten-Viewer für OpenRouter (deckt alles ab, was über OpenRouter läuft: Hermes Agent, mail-sort, …).
+"""LLM cost viewer for OpenRouter (covers everything that runs through OpenRouter: Hermes Agent, mail-sort, …).
 
-Befehle:
-  python3 llm_costs.py sync          # Daten von OpenRouter holen und in costs.db speichern (Historie > 30 Tage)
-  python3 llm_costs.py show          # Übersicht im Terminal
-  python3 llm_costs.py html          # Dashboard als costs.html erzeugen
+Commands:
+  python3 llm_costs.py sync          # fetch data from OpenRouter and store it in costs.db (history > 30 days)
+  python3 llm_costs.py show          # overview in the terminal
+  python3 llm_costs.py html          # build the dashboard costs.html
   python3 llm_costs.py all           # sync + show + html
 
-Benötigt einen OpenRouter *Management Key* (OPENROUTER_MANAGEMENT_KEY in .env), keinen normalen API-Key.
-Tipp: Pro App einen eigenen OpenRouter-Key mit sprechendem Namen anlegen (z.B. "hermes", "mail-sort"),
-dann zeigt der Viewer die Kosten pro App.
-Nur Python-Standardbibliothek (>= 3.9).
+Needs an OpenRouter *management key* (OPENROUTER_MANAGEMENT_KEY in .env), not a normal API key.
+Tip: create one OpenRouter key per app with a clear name (e.g. "hermes", "mail-sort"),
+then the viewer shows the costs per app.
+Only the Python standard library (>= 3.9).
 """
 import argparse
 import html
@@ -27,7 +27,7 @@ from datetime import date, datetime, timedelta, timezone
 
 API = "https://openrouter.ai/api/v1"
 HERE = os.path.dirname(os.path.abspath(__file__))
-UNKNOWN_KEY = "(ohne Zuordnung)"
+UNKNOWN_KEY = "(unassigned)"
 
 
 # ---------- .env ------------------------------------------------------------
@@ -35,7 +35,7 @@ def load_dotenv(path):
     if not os.path.exists(path):
         return
     if os.name == "posix" and os.stat(path).st_mode & 0o077:
-        print(f"Warnung: {path} ist für andere lesbar. Tipp: chmod 600 {path}", file=sys.stderr)
+        print(f"Warning: {path} is readable by others. Tip: chmod 600 {path}", file=sys.stderr)
     with open(path, encoding="utf-8") as f:
         for line in f:
             line = line.strip()
@@ -53,8 +53,8 @@ def load_dotenv(path):
 def api_get(path, params=None):
     key = os.environ.get("OPENROUTER_MANAGEMENT_KEY")
     if not key:
-        sys.exit("OPENROUTER_MANAGEMENT_KEY fehlt (in .env eintragen). "
-                 "Erstellen: openrouter.ai → Settings → Management Keys.")
+        sys.exit("OPENROUTER_MANAGEMENT_KEY is missing (add it to .env). "
+                 "Create one: openrouter.ai → Settings → Management Keys.")
     base = os.environ.get("OPENROUTER_API_BASE", API).rstrip("/")
     url = base + path + ("?" + urllib.parse.urlencode(params) if params else "")
     req = urllib.request.Request(url, headers={"Authorization": f"Bearer {key}",
@@ -65,16 +65,16 @@ def api_get(path, params=None):
                 return json.load(r)
         except urllib.error.HTTPError as ex:
             if ex.code in (401, 403):
-                sys.exit(f"OpenRouter {ex.code}: Ist das ein *Management* Key? ({path})")
+                sys.exit(f"OpenRouter {ex.code}: is this a *management* key? ({path})")
             if ex.code == 429 or ex.code >= 500:
                 time.sleep(2 * (attempt + 1))
                 continue
-            sys.exit(f"OpenRouter-Fehler {ex.code} bei {path}: {ex.read().decode(errors='replace')[:200]}")
+            sys.exit(f"OpenRouter error {ex.code} for {path}: {ex.read().decode(errors='replace')[:200]}")
         except urllib.error.URLError as ex:
             if attempt == 2:
-                sys.exit(f"OpenRouter nicht erreichbar: {ex.reason}")
+                sys.exit(f"OpenRouter not reachable: {ex.reason}")
             time.sleep(2)
-    sys.exit(f"OpenRouter antwortet nicht ({path}).")
+    sys.exit(f"OpenRouter does not answer ({path}).")
 
 
 def num(v):
@@ -85,10 +85,10 @@ def num(v):
 
 
 def day_of(s):
-    return str(s or "")[:10]  # "2026-11-30 00:00:00" oder "2026-11-30"
+    return str(s or "")[:10]  # "2026-11-30 00:00:00" or "2026-11-30"
 
 
-# ---------- Speicher --------------------------------------------------------
+# ---------- Storage ---------------------------------------------------------
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS activity (
   day TEXT, key_hash TEXT, key_label TEXT, model TEXT, provider TEXT,
@@ -145,7 +145,7 @@ def cmd_sync(con):
             int(bool(k.get("disabled"))), k.get("limit"), num(k.get("usage")),
             num(k.get("usage_daily")), num(k.get("usage_weekly")), num(k.get("usage_monthly")), now))
 
-    # Pro Key die letzten 30 Tage, danach der Account gesamt -> Differenz = gelöschte/fremde Keys
+    # The last 30 days per key, then the whole account -> difference = deleted or other keys
     per_key, total = [], activity_rows(None)
     for k in keys:
         if not k.get("hash"):
@@ -166,15 +166,15 @@ def cmd_sync(con):
             rest.append((k[0], "", UNKNOWN_KEY, k[1], k[2], *[max(0, d) for d in diff]))
     rows = per_key + rest
     days = {r[0] for r in rows}
-    if days:  # Fenster komplett ersetzen (OpenRouter-Werte können sich nachträglich ändern)
+    if days:  # replace the whole window (OpenRouter values can change later)
         con.execute(f"DELETE FROM activity WHERE day IN ({','.join('?' * len(days))})", list(days))
     con.executemany("INSERT OR REPLACE INTO activity VALUES (?,?,?,?,?,?,?,?,?,?,?)", rows)
     con.commit()
-    print(f"Sync ok: {len(keys)} Keys, {len(rows)} Tageszeilen ({min(days, default='-')} … {max(days, default='-')}).",
+    print(f"Sync ok: {len(keys)} keys, {len(rows)} daily rows ({min(days, default='-')} … {max(days, default='-')}).",
           file=sys.stderr)
 
 
-# ---------- Auswertung ------------------------------------------------------
+# ---------- Reports ---------------------------------------------------------
 def fx():
     rate = num(os.environ.get("CHF_PER_USD"))
     return (rate, "CHF") if rate else (1.0, "USD")
@@ -210,27 +210,27 @@ def cmd_show(con, days):
     s = summary(con, days)
     if s["credit"]:
         tc, tu, ts = s["credit"]
-        print(f"Guthaben: {money(tc - tu)} übrig  (gekauft {money(tc)}, verbraucht {money(tu)}, Stand {ts[:16]})")
-    print("\nPro Key (heute / Woche / Monat laut OpenRouter, inkl. heute):")
+        print(f"Credit: {money(tc - tu)} left  (bought {money(tc)}, used {money(tu)}, as of {ts[:16]})")
+    print("\nPer key (today / week / month according to OpenRouter, including today):")
     for label, d, w, m, tot, lim, dis in s["keys"]:
-        flag = "  [deaktiviert]" if dis else ""
+        flag = "  [disabled]" if dis else ""
         lim_s = f"  Limit {money(lim)}" if lim else ""
         print(f"  {label[:22]:22} {money(d):>12} {money(w):>12} {money(m):>12}{lim_s}{flag}")
     total = sum(r[1] or 0 for r in s["by_key"])
-    print(f"\nLetzte {days} Tage (abgeschlossene Tage): {money(total)}")
+    print(f"\nLast {days} days (completed days): {money(total)}")
     for label, cost, req, tok in s["by_key"]:
         share = (cost / total * 100) if total else 0
-        print(f"  {label[:22]:22} {money(cost):>12}  {share:5.1f}%  {req or 0:>7} Requests  {int(tok or 0):>11,} Tokens"
+        print(f"  {label[:22]:22} {money(cost):>12}  {share:5.1f}%  {req or 0:>7} requests  {int(tok or 0):>11,} tokens"
               .replace(",", "'"))
-    print("\nTop-Modelle:")
+    print("\nTop models:")
     for model, cost, req, pt, ct, cached in s["by_model"][:10]:
         hit = (cached / pt * 100) if pt else 0
-        print(f"  {model[:40]:40} {money(cost):>12}  {req or 0:>6} Req  Cache {hit:4.0f}%")
-    print("\nMonate (aus lokaler Historie):")
+        print(f"  {model[:40]:40} {money(cost):>12}  {req or 0:>6} req  cache {hit:4.0f}%")
+    print("\nMonths (from the local history):")
     for month, cost, req in s["by_month"]:
-        print(f"  {month}  {money(cost):>12}  {req or 0:>7} Requests")
-    print(f"\nHistorie seit {s['first_day']}. Hinweis: OpenRouter liefert Tagesdaten nur für die letzten 30 "
-          "abgeschlossenen Tage, deshalb regelmässig `sync` laufen lassen.")
+        print(f"  {month}  {money(cost):>12}  {req or 0:>7} requests")
+    print(f"\nHistory since {s['first_day']}. Note: OpenRouter gives daily data only for the last 30 "
+          "completed days, so run `sync` regularly.")
 
 
 PALETTE = ["#4f7cff", "#f2994a", "#27ae60", "#bb6bd9", "#eb5757", "#2d9cdb", "#f2c94c", "#828282"]
@@ -242,7 +242,7 @@ def cmd_html(con, days, out):
     labels = [r[0] for r in s["by_key"]]
     named = [lab for lab in labels if lab != UNKNOWN_KEY]
     color = {lab: PALETTE[i % (len(PALETTE) - 1)] for i, lab in enumerate(named)}
-    color[UNKNOWN_KEY] = PALETTE[-1]  # grau
+    color[UNKNOWN_KEY] = PALETTE[-1]  # grey
     per_day = defaultdict(dict)
     for d, lab, c in s["by_day"]:
         per_day[d][lab] = (c or 0) * rate
@@ -274,15 +274,15 @@ def cmd_html(con, days, out):
     credit_html = ""
     if s["credit"]:
         tc, tu, ts = s["credit"]
-        credit_html = (f'<div class="kpi"><b>{money(tc - tu)}</b><span>Guthaben übrig</span></div>'
-                       f'<div class="kpi"><b>{money(tu)}</b><span>verbraucht total</span></div>')
+        credit_html = (f'<div class="kpi"><b>{money(tc - tu)}</b><span>credit left</span></div>'
+                       f'<div class="kpi"><b>{money(tu)}</b><span>used in total</span></div>')
     keys_rows = "".join(row([html.escape(l), money(d), money(w), money(m), money(lim) if lim else "–",
-                             "deaktiviert" if dis else ""]) for l, d, w, m, t, lim, dis in s["keys"])
+                             "disabled" if dis else ""]) for l, d, w, m, t, lim, dis in s["keys"])
     model_rows = "".join(row([html.escape(m), money(c), r or 0, f"{(ca / pt * 100) if pt else 0:.0f}%"])
                          for m, c, r, pt, ct, ca in s["by_model"][:15])
     month_rows = "".join(row([m, money(c), r or 0]) for m, c, r in s["by_month"])
-    page = f"""<!DOCTYPE html><html lang="de"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1"><title>LLM-Kosten</title>
+    page = f"""<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>LLM costs</title>
 <style>
 :root{{--bg:#fff;--fg:#1d1d1f;--mut:#6e6e73;--line:#e5e5ea;--card:#f7f7f9}}
 @media (prefers-color-scheme:dark){{:root{{--bg:#111113;--fg:#f2f2f7;--mut:#98989f;--line:#2c2c30;--card:#1c1c1f}}}}
@@ -295,14 +295,14 @@ main{{max-width:820px;margin:auto;padding:24px 16px}} h1{{font-size:22px;margin:
 table{{width:100%;border-collapse:collapse;font-size:14px}} td{{padding:6px 4px;border-bottom:1px solid var(--line)}}
 td:not(:first-child){{text-align:right;font-variant-numeric:tabular-nums}}
 </style></head><body><main>
-<h1>LLM-Kosten</h1><div class="mut">OpenRouter · erstellt {datetime.now().strftime('%d.%m.%Y %H:%M')} · Historie seit {s['first_day']}</div>
-<div class="kpis">{credit_html}<div class="kpi"><b>{money(total)}</b><span>letzte {days} Tage</span></div></div>
-<h2>Kosten pro Tag</h2><div class="legend">{legend}</div>
-<svg viewBox="0 0 {W} {H}" role="img" aria-label="Kosten pro Tag nach Key">{''.join(bars)}</svg>
-<h2>Pro Key</h2><table><tr class="mut"><td>Key</td><td>heute</td><td>Woche</td><td>Monat</td><td>Limit</td><td></td></tr>{keys_rows}</table>
-<h2>Modelle (letzte {days} Tage)</h2><table><tr class="mut"><td>Modell</td><td>Kosten</td><td>Requests</td><td>Cache-Treffer</td></tr>{model_rows}</table>
-<h2>Monate</h2><table>{month_rows}</table>
-<p class="mut">Werte laut OpenRouter (= die echte Rechnung). Tagesdaten enthalten nur abgeschlossene UTC-Tage.</p>
+<h1>LLM costs</h1><div class="mut">OpenRouter · built {datetime.now().strftime('%d.%m.%Y %H:%M')} · history since {s['first_day']}</div>
+<div class="kpis">{credit_html}<div class="kpi"><b>{money(total)}</b><span>last {days} days</span></div></div>
+<h2>Costs per day</h2><div class="legend">{legend}</div>
+<svg viewBox="0 0 {W} {H}" role="img" aria-label="Costs per day by key">{''.join(bars)}</svg>
+<h2>Per key</h2><table><tr class="mut"><td>Key</td><td>today</td><td>week</td><td>month</td><td>Limit</td><td></td></tr>{keys_rows}</table>
+<h2>Models (last {days} days)</h2><table><tr class="mut"><td>Model</td><td>Cost</td><td>Requests</td><td>Cache hits</td></tr>{model_rows}</table>
+<h2>Months</h2><table>{month_rows}</table>
+<p class="mut">Values according to OpenRouter (= the real bill). Daily data contains only completed UTC days.</p>
 </main></body></html>"""
     with open(out, "w", encoding="utf-8") as f:
         f.write(page)
@@ -310,7 +310,7 @@ td:not(:first-child){{text-align:right;font-variant-numeric:tabular-nums}}
 
 
 def main():
-    ap = argparse.ArgumentParser(description="LLM-Kosten (OpenRouter)")
+    ap = argparse.ArgumentParser(description="LLM costs (OpenRouter)")
     ap.add_argument("cmd", choices=["sync", "show", "html", "all"])
     ap.add_argument("--days", type=int, default=30)
     ap.add_argument("--db", default=os.path.join(HERE, "costs.db"))
